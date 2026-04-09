@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FlexBudget Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --bg: #f0f2f5; --card: #ffffff; --primary: #007AFF; --success: #34C759; --danger: #FF3B30; --text: #1c1c1e; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 15px; padding-bottom: 50px; }
+        .app-container { max-width: 500px; margin: 0 auto; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .summary-card { background: var(--primary); color: white; padding: 25px; border-radius: 20px; text-align: center; box-shadow: 0 10px 20px rgba(0,122,255,0.3); margin-bottom: 20px; }
+        .chart-container { background: white; padding: 15px; border-radius: 20px; margin-bottom: 20px; height: 250px; display: flex; justify-content: center; }
+        .input-group { background: white; padding: 15px; border-radius: 15px; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .input-row { display: flex; gap: 10px; margin-bottom: 10px; }
+        input, select { flex: 1; padding: 12px; border: 1px solid #ddd; border-radius: 10px; font-size: 16px; -webkit-appearance: none; }
+        button { padding: 12px; border: none; border-radius: 10px; font-weight: 600; cursor: pointer; }
+        .btn-main { background: var(--primary); color: white; width: 100%; }
+        .btn-export { background: #8e8e93; color: white; margin-top: 10px; width: 100%; }
+        .category-item { background: white; padding: 15px; border-radius: 15px; margin-bottom: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .cat-top { display: flex; justify-content: space-between; align-items: center; font-weight: bold; font-size: 1.1em; }
+        .progress-bar { background: #eee; height: 8px; border-radius: 4px; margin: 10px 0; overflow: hidden; }
+        .progress-fill { background: var(--success); height: 100%; transition: width 0.3s; }
+        .progress-fill.over { background: var(--danger); }
+        .stats { display: flex; justify-content: space-between; font-size: 0.85em; color: #666; }
+        .log-area { display: flex; gap: 8px; margin-top: 10px; }
+        .btn-roll { background: #5856D6; color: white; width: 100%; padding: 15px; border-radius: 15px; margin-top: 20px; font-size: 1.1em; }
+    </style>
+</head>
+<body>
+
+<div class="app-container">
+    <header>
+        <h1>My Budget</h1>
+        <button onclick="exportCSV()" style="background:none; color:var(--primary); font-size: 0.9em;">Export CSV</button>
+    </header>
+
+    <div class="summary-card">
+        <small>Total Monthly Balance</small>
+        <h1 id="total-balance">$0.00</h1>
+    </div>
+
+    <div class="chart-container">
+        <canvas id="budgetChart"></canvas>
+    </div>
+
+    <div class="input-group">
+        <div class="input-row">
+            <select id="cat-icon">
+                <option value="💰">💰 General</option>
+                <option value="🏠">🏠 Rent</option>
+                <option value="🍔">🍔 Food</option>
+                <option value="🚗">🚗 Transport</option>
+                <option value="🎬">🎬 Fun</option>
+            </select>
+            <input type="text" id="cat-name" placeholder="Name">
+            <input type="number" id="cat-budget" placeholder="$ Plan">
+        </div>
+        <button class="btn-main" onclick="addCategory()">Add Category</button>
+    </div>
+
+    <div id="list"></div>
+
+    <button class="btn-roll" onclick="rollover()">Next Month (Rollover) ❯</button>
+</div>
+
+<script>
+    let categories = JSON.parse(localStorage.getItem('proBudgetData')) || [];
+    let myChart;
+
+    function updateUI() {
+        const list = document.getElementById('list');
+        list.innerHTML = '';
+        let totalRemaining = 0;
+        let chartLabels = [];
+        let chartData = [];
+
+        categories.forEach((cat, i) => {
+            const variance = cat.budgeted - cat.actual;
+            totalRemaining += variance;
+            chartLabels.push(cat.name);
+            chartData.push(cat.actual);
+
+            const pct = Math.min((cat.actual / cat.budgeted) * 100, 100);
+            const isOver = cat.actual > cat.budgeted;
+
+            list.innerHTML += `
+                <div class="category-item">
+                    <div class="cat-top">
+                        <span>${cat.icon} ${cat.name}</span>
+                        <span style="color:${isOver ? 'var(--danger)' : 'var(--success)'}">
+                            $${Math.abs(variance).toFixed(0)} ${variance >= 0 ? 'Left' : 'Over'}
+                        </span>
+                    </div>
+                    <div class="progress-bar">
+                        <div class="progress-fill ${isOver ? 'over' : ''}" style="width: ${pct}%"></div>
+                    </div>
+                    <div class="stats">
+                        <span>Plan: $${cat.budgeted}</span>
+                        <span>Spent: $${cat.actual}</span>
+                    </div>
+                    <div class="log-area">
+                        <input type="number" id="in-${i}" placeholder="Add amount">
+                        <button class="btn-main" onclick="addSpend(${i})" style="width:70px">Log</button>
+                    </div>
+                </div>
+            `;
+        });
+
+        document.getElementById('total-balance').innerText = `$${totalRemaining.toFixed(2)}`;
+        localStorage.setItem('proBudgetData', JSON.stringify(categories));
+        renderChart(chartLabels, chartData);
+    }
+
+    function renderChart(labels, data) {
+        const ctx = document.getElementById('budgetChart').getContext('2d');
+        if (myChart) myChart.destroy();
+        myChart = new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: labels,
+                datasets: [{ data: data, backgroundColor: ['#007AFF', '#34C759', '#FF9500', '#FF3B30', '#AF52DE', '#5856D6'] }]
+            },
+            options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+        });
+    }
+
+    function addCategory() {
+        const name = document.getElementById('cat-name').value;
+        const budget = parseFloat(document.getElementById('cat-budget').value);
+        const icon = document.getElementById('cat-icon').value;
+        if (name && budget) {
+            categories.push({ name, budgeted: budget, actual: 0, icon });
+            updateUI();
+        }
+    }
+
+    function addSpend(i) {
+        const val = parseFloat(document.getElementById(`in-${i}`).value);
+        if (val) { categories[i].actual += val; updateUI(); }
+    }
+
+    function rollover() {
+        if (confirm("Move to next month? Excess/Deficits will carry over.")) {
+            categories = categories.map(c => ({
+                ...c,
+                budgeted: c.budgeted + (c.budgeted - c.actual),
+                actual: 0
+            }));
+            updateUI();
+        }
+    }
+
+    function exportCSV() {
+        let csv = "Icon,Category,Planned,Actual,Variance\n";
+        categories.forEach(c => {
+            csv += `${c.icon},${c.name},${c.budgeted},${c.actual},${c.budgeted - c.actual}\n`;
+        });
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'budget.csv';
+        a.click();
+    }
+
+    updateUI();
+</script>
+</body>
+</html>
